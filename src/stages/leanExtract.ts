@@ -151,8 +151,11 @@ export async function leanExtract(o: LeanExtractOptions): Promise<DeclsFile> {
   r = await run(args);
   if (r.exitCode === 5) {
     // modules cannot be imported together: extract each in its own process and merge
-    const mods = /CCM_MODULES: (.*)/.exec(String(r.all))?.[1]?.split(",").filter(Boolean) ?? [];
-    o.log?.(`modules clash when imported together; extracting ${mods.length} modules separately`);
+    const all = /CCM_MODULES: (.*)/.exec(String(r.all))?.[1]?.split(",").filter(Boolean) ?? [];
+    // importing a module brings in every project declaration it imports, so only modules no other
+    // module imports need their own process
+    const mods = topModules(o.repoDir, all);
+    o.log?.(`modules clash when imported together; extracting ${mods.length} top-level modules separately`);
     const parts: DeclsFile[] = [];
     for (const m of mods) {
       const part = `${o.out}.${m}.json`;
@@ -170,6 +173,22 @@ export async function leanExtract(o: LeanExtractOptions): Promise<DeclsFile> {
 }
 
 /** Merge per-module extractions; for duplicate names prefer the declaration that does not use sorry. */
+/** Modules among `mods` that no other module in `mods` imports. */
+export function topModules(repoDir: string, mods: string[]): string[] {
+  const set = new Set(mods);
+  const imported = new Set<string>();
+  for (const m of mods) {
+    const f = join(repoDir, ...m.split(".")) + ".lean";
+    if (!existsSync(f)) continue;
+    for (const x of readFileSync(f, "utf8").matchAll(/^\s*(?:public\s+|private\s+)?(?:meta\s+)?import\s+(?:all\s+)?([^\s]+)/gm)) {
+      const n = x[1]!.replace(/[«»]/g, "");
+      if (n !== m && set.has(n)) imported.add(n);
+    }
+  }
+  const top = mods.filter((m) => !imported.has(m));
+  return top.length ? top : mods;
+}
+
 export function mergeDecls(parts: DeclsFile[]): DeclsFile {
   // Per-module runs exist because modules clash on names: a problem file and its solution, or
   // separate solutions that reuse a name (`main` in two directories). Prefer sorry-free versions,
