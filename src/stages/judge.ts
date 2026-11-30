@@ -2,6 +2,7 @@ import { VerdictsFile, type CandidatesFile, type ClaimsFile, type DeclInfo, type
 import { TOOL } from "../version.js";
 import { LlmJudge, isAssumed, type Judge } from "../judge/llmJudge.js";
 import { PROMPT_VERSION, type JudgeContext } from "../judge/prompt.js";
+import { Shortlist, shortlist } from "../judge/shortlist.js";
 
 export interface JudgeStageOptions {
   claims: ClaimsFile;
@@ -76,18 +77,28 @@ export async function judgeStage(opts: JudgeStageOptions): Promise<VerdictsFile>
       return { claim_id: claim.id, candidates: [...mech, ...notFound], error: `${(e as Error).constructor.name}: ${(e as Error).message}` };
     }
   };
-  const verdicts: Verdict[] = await pool(opts.candidates.links, opts.maxConcurrency ?? 4, (l) => judgeOne(l));
+  // LLM shortlist over all theorem signatures, added to the lexical candidates
+  let picks = new Map<string, string[]>();
+  const blind = opts.candidates.links.filter((l) => !l.author_declared);
+  if (opts.judge instanceof LlmJudge && blind.length) {
+    const j = opts.judge;
+    picks = await shortlist((sys, user) => j.ask(sys, user, Shortlist), opts.claims, opts.decls.decls.filter((d) => d.kind === "theorem"), opts.log);
+    const added = blind.reduce((n, l) => n + (picks.get(l.claim_id) ?? []).filter((d) => !candidatesToJudge(l).includes(d)).length, 0);
+    if (added) opts.log?.(`shortlist added ${added} candidate(s) that search missed`);
+  }
+  const verdicts: Verdict[] = await pool(opts.candidates.links, opts.maxConcurrency ?? 4,
+    (l) => judgeOne(l, l.author_declared ? [] : picks.get(l.claim_id) ?? []));
 
   // Second pass: a declaration judged (unanimously) to match ANOTHER claim d is fed back as a
   // candidate for d when search missed it — otherwise d could wrongly come out "missing".
   const pointers = crossClaimPointers(verdicts);
   const redo = opts.candidates.links.filter((l) => {
     if (l.author_declared) return false;
-    const have = new Set(candidatesToJudge(l));
+    const have = new Set([...candidatesToJudge(l), ...(picks.get(l.claim_id) ?? [])]);
     return (pointers.get(l.claim_id) ?? []).some((d) => !have.has(d));
   });
   if (redo.length) opts.log?.(`re-judging ${redo.length} result(s) with candidates pointed to by other results`);
-  const again = await pool(redo, opts.maxConcurrency ?? 4, (l) => judgeOne(l, pointers.get(l.claim_id)));
+  const again = await pool(redo, opts.maxConcurrency ?? 4, (l) => judgeOne(l, [...(picks.get(l.claim_id) ?? []), ...(pointers.get(l.claim_id) ?? [])]));
   for (const v of again) verdicts[verdicts.findIndex((x) => x.claim_id === v.claim_id)] = v;
   const usage = opts.judge instanceof LlmJudge && opts.judge.usage.known
     ? { inputTokens: opts.judge.usage.inputTokens, outputTokens: opts.judge.usage.outputTokens, costUsd: opts.judge.usage.costUsd }

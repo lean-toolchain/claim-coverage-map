@@ -52,6 +52,24 @@ export class LlmJudge implements Judge {
     return res.output;
   }
 
+  /** One cached structured call outside the per-claim judging (e.g. the candidate shortlist). */
+  async ask<T>(system: string, user: string, schema: import("zod").ZodType<T>): Promise<T> {
+    const key = this.cacheKey(system + "\n\n" + user, 0);
+    const path = join(this.opts.cacheDir, `${key}.json`);
+    if (existsSync(path)) return schema.parse(JSON.parse(readFileSync(path, "utf8")));
+    if (!this.provider) throw new OfflineCacheMiss("offline and no cached answer");
+    const res = await this.provider.complete({ model: this.opts.model, system, user, schema, effort: this.opts.effort, cacheKey: key });
+    if (res.usage) {
+      this.usage.known = true;
+      this.usage.inputTokens += res.usage.inputTokens;
+      this.usage.outputTokens += res.usage.outputTokens;
+      if (res.usage.costUsd != null) this.usage.costUsd = (this.usage.costUsd ?? 0) + res.usage.costUsd;
+    }
+    mkdirSync(this.opts.cacheDir, { recursive: true });
+    writeFileSync(path, JSON.stringify(res.output, null, 2) + "\n");
+    return res.output;
+  }
+
   async judge(claim: Claim, cands: DeclInfo[], ctx: JudgeContext): Promise<CandidateVerdict[]> {
     if (cands.length === 0) return [];
     const rounds: LlmJudgeOutput[] = [];
