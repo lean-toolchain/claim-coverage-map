@@ -113,7 +113,10 @@ export async function leanExtract(o: LeanExtractOptions): Promise<DeclsFile> {
   const pkg = readLakePackageName(o.repoDir);
   writeFileSync(
     join(ws, "lakefile.toml"),
-    `name = "ccm_ws"\n\n[[require]]\nname = "${pkg}"\npath = ${JSON.stringify(resolve(o.repoDir))}\n\n[[require]]\nname = "lean_extract"\npath = ${JSON.stringify(leanExtractPackageDir())}\n`,
+    // the workspace only builds the extractor with the target's toolchain; extraction then runs
+    // inside the target's own `lake env`, so every dependency (Mathlib, QSeriesLib, ...) resolves to
+    // the target's built packages instead of unbuilt copies
+    `name = "ccm_ws"\n\n[[require]]\nname = "lean_extract"\npath = ${JSON.stringify(leanExtractPackageDir())}\n`,
   );
   const run = async (args: string[]) => {
     const r = await execa("lake", args, { cwd: ws, reject: false, all: true });
@@ -126,7 +129,6 @@ export async function leanExtract(o: LeanExtractOptions): Promise<DeclsFile> {
   if (usesMathlib(o.repoDir)) {
     o.log?.("fetching Mathlib build cache");
     await execa("lake", ["exe", "cache", "get"], { cwd: o.repoDir, reject: false });
-    await execa("lake", ["exe", "cache", "get"], { cwd: ws, reject: false });
   }
   // build the target's default targets, then the extractor
   o.log?.("building the Lean repository (lake build)");
@@ -146,9 +148,11 @@ export async function leanExtract(o: LeanExtractOptions): Promise<DeclsFile> {
   r = await run(["build", "lean-extract"]);
   if (r.exitCode !== 0) throw new CcmError(`lean-extract does not build on this toolchain (exit 3 semantics):\n${r.all}`, 3);
   // all kinds: theorems are link candidates; definitions give the judge the meaning of custom constants
-  const args = ["exe", "lean-extract", "--package", pkg, "--kinds", "theorem,def,axiom,opaque,inductive,structure,instance", "--root", resolve(o.repoDir), "--repo", o.repoUrl, "--commit", o.commit, "--out", resolve(o.out)];
+  const bin = join(leanExtractPackageDir(), ".lake", "build", "bin", process.platform === "win32" ? "lean-extract.exe" : "lean-extract");
+  const extract = (a: string[]) => execa("lake", ["env", bin, ...a], { cwd: o.repoDir, reject: false, all: true });
+  const args = ["--package", pkg, "--kinds", "theorem,def,axiom,opaque,inductive,structure,instance", "--root", resolve(o.repoDir), "--repo", o.repoUrl, "--commit", o.commit, "--out", resolve(o.out)];
   if (o.modules?.length) args.push("--modules", o.modules.join(","));
-  r = await run(args);
+  r = await extract(args);
   if (r.exitCode === 5) {
     // modules cannot be imported together: extract each in its own process and merge
     const all = /CCM_MODULES: (.*)/.exec(String(r.all))?.[1]?.split(",").filter(Boolean) ?? [];
@@ -160,7 +164,7 @@ export async function leanExtract(o: LeanExtractOptions): Promise<DeclsFile> {
     for (const m of mods) {
       const part = `${o.out}.${m}.json`;
       const base = args.filter((_, i) => args[i - 1] !== "--out" && args[i] !== "--out" && args[i - 1] !== "--modules" && args[i] !== "--modules");
-      const pr = await run([...base, "--modules", m, "--out", resolve(part)]);
+      const pr = await extract([...base, "--modules", m, "--out", resolve(part)]);
       if (pr.exitCode !== 0) throw new CcmError(`lean-extract failed for module ${m} (exit ${pr.exitCode}):\n${pr.all}`, 4);
       parts.push(DeclsFile.parse(JSON.parse(readFileSync(part, "utf8"))));
     }
