@@ -25,7 +25,7 @@ export class ClaudeCodeProvider implements LlmProvider {
         let env: { result?: string; is_error?: boolean; usage?: { input_tokens?: number; output_tokens?: number }; total_cost_usd?: number; modelUsage?: Record<string, unknown> } | null = null;
         try { env = JSON.parse(text); } catch { /* not JSON */ }
         const said = `${env?.result ?? text} ${r.stderr}`.trim();
-        if (/usage limit|rate limit|hit your limit|limit reached|resets? at/i.test(said)) throw new ProviderError("rate_limit", `claude subscription limit reached: ${said.slice(0, 200)}`);
+        if (/usage limit|rate limit|hit your .*limit|limit reached|resets? (at )?\d/i.test(said)) throw new ProviderError("rate_limit", `claude subscription limit reached: ${said.slice(0, 200)}`);
         if (r.timedOut) throw new ProviderError("other", "claude did not answer within 30 minutes (timed out)");
         if (r.exitCode !== 0 || !env || env.is_error) {
           const how = r.exitCode == null ? `was terminated (${r.signal ?? "unknown signal"})` : `exited ${r.exitCode}`;

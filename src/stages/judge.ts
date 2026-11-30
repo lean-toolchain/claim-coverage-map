@@ -1,5 +1,7 @@
 import { VerdictsFile, type CandidatesFile, type ClaimsFile, type DeclInfo, type DeclsFile, type Verdict } from "../schemas/index.js";
 import { TOOL } from "../version.js";
+import { ProviderError } from "../providers/types.js";
+import { CcmError } from "../util/io.js";
 import { LlmJudge, isAssumed, type Judge } from "../judge/llmJudge.js";
 import { PROMPT_VERSION, type JudgeContext } from "../judge/prompt.js";
 import { Shortlist, shortlist } from "../judge/shortlist.js";
@@ -68,6 +70,8 @@ export async function judgeStage(opts: JudgeStageOptions): Promise<VerdictsFile>
       const judged = await opts.judge.judge(claim, found, buildContext(claim.id, opts.claims, found, byName));
       return { claim_id: claim.id, candidates: [...judged, ...notFound], error: null };
     } catch (e) {
+      // a spent subscription/API quota would turn every remaining result into noise: stop the run
+      if (e instanceof ProviderError && e.kind === "rate_limit") throw new CcmError(`LLM quota exhausted, judging stopped: ${e.message}`, 2);
       opts.log?.(`judge failed for ${claim.id}: ${(e as Error).message}`);
       // keep mechanical facts even when the LLM fails
       const mech = found.map((d) => ({
