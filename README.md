@@ -120,6 +120,27 @@ Authors can make links explicit instead of inferred by writing the paper's numbe
 theorem main_theorem ... := ...
 ```
 
+## Benchmark
+
+ccm ran blind on 8 papers formalized by Axiom Math: it never saw the authors' links. Ground truth is
+each repository's own `formalization.yaml`.
+
+| Paper | Lean repository | Author-linked Lean theorems | Found by ccm | Matched to the right result | Paper results extracted |
+|---|---|---|---|---|---|
+| [2604.25246](https://arxiv.org/abs/2604.25246) | AxiomMath/Biswal | 10 | 10 | 5 | 12 |
+| [2602.05090](https://arxiv.org/abs/2602.05090) | AxiomMath/partial-regularity | 2 | 2 | 2 | 9 |
+| [2606.20439](https://arxiv.org/abs/2606.20439) | AxiomMath/kaprekar4 | 3 | 3 | 2 | 11 |
+| [2610.38870](https://arxiv.org/abs/2610.38870) | AxiomMath/RiemannJensen | 2 | 2 | 2 | 15 |
+| [2611.13479](https://arxiv.org/abs/2611.13479) | AxiomMath/LogNarayana | 15 | 15 | 14 | 30 |
+| [2606.16239](https://arxiv.org/abs/2606.16239) | AxiomMath/zeta-h123 | 4 | 4 | 4 | 22 |
+| [2608.15219](https://arxiv.org/abs/2608.15219) | AxiomMath/HJOa3Small | 3 | 3 | 3 | 11 |
+| [2608.05480](https://arxiv.org/abs/2608.05480) | AxiomMath/RR_a3 | 1 | 1 | 1 | 11 |
+| **Total** | | **40** | **40 (100%)** | **33 (82.5%)** | **121** |
+
+*Found by ccm*: the theorem is among ccm's candidates for that result. *Matched*: the judge rated it
+a match or a weaker version of that result. Judge: `claude-opus-5-5`; repositories pinned in
+[ccm-eval](https://github.com/lean-toolchain/ccm-eval/blob/main/papers.yaml).
+
 ## Documentation
 
 - [docs/usage.md](docs/usage.md) — every command, option, configuration file, exit codes, and worked examples
